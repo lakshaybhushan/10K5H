@@ -1,24 +1,16 @@
-import os
-import tweepy
 import config
 from auth import require_bearer_token
-from flask import Flask, request, jsonify, render_template, send_from_directory
+from flask import Flask, jsonify, render_template, send_from_directory
+from requests_oauthlib import OAuth1Session
 from ai import genText, genImage, getImagePrompt
 
 app = Flask(__name__)
 
-auth = tweepy.OAuthHandler(config.CONSUMER_KEY, config.CONSUMER_SECRET)
-auth.set_access_token(config.ACCESS_TOKEN, config.ACCESS_TOKEN_SECRET)
-
-api = tweepy.API(auth)
-
-client = tweepy.Client(
-    config.BEARER_TOKEN,
+twitter = OAuth1Session(
     config.CONSUMER_KEY,
-    config.CONSUMER_SECRET,
-    config.ACCESS_TOKEN,
-    config.ACCESS_TOKEN_SECRET,
-    wait_on_rate_limit=True
+    client_secret=config.CONSUMER_SECRET,
+    resource_owner_key=config.ACCESS_TOKEN,
+    resource_owner_secret=config.ACCESS_TOKEN_SECRET,
 )
 
 SECRET_BEARER_TOKEN = config.SECRET_KEY
@@ -42,12 +34,23 @@ def tweet():
         imagePrompt = getImagePrompt(generatedText)
         generatedImage, generatedImageName = genImage(imagePrompt)
 
-        api.verify_credentials()
+        creds = twitter.get("https://api.twitter.com/1.1/account/verify_credentials.json")
+        creds.raise_for_status()
         print("Authentication ✅")
 
-        image_id = api.media_upload(
-            filename=f"images/{generatedImageName}").media_id_string
-        client.create_tweet(text=generatedText, media_ids=[image_id])
+        with open(f"images/{generatedImageName}", "rb") as media_file:
+            upload = twitter.post(
+                "https://upload.twitter.com/1.1/media/upload.json",
+                files={"media": media_file},
+            )
+        upload.raise_for_status()
+        image_id = upload.json()["media_id_string"]
+
+        posted = twitter.post(
+            "https://api.twitter.com/2/tweets",
+            json={"text": generatedText, "media": {"media_ids": [image_id]}},
+        )
+        posted.raise_for_status()
 
         response = {
             'image_id': image_id,
